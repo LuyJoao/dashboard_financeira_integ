@@ -2,6 +2,8 @@ import { createContext, ReactNode, useContext, useEffect, useState } from "react
 import { isAxiosError } from "axios";
 import { api, registrarAoExpirar } from "../api/client";
 import { apagarToken, carregarToken, lerToken, salvarToken } from "../lib/token";
+import { limparPersistencia } from "../lib/persistencia";
+import { useImportacaoStore } from "../stores/importacaoStore";
 
 export type User = { id: number; nome: string; email: string; role: "admin" | "user" };
 
@@ -66,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     await apagarToken();
+    useImportacaoStore.getState().limparRascunho();
+    limparPersistencia();
     setUser(null);
     setSessaoExpirada(false);
   };

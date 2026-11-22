@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ColumnDef } from "@tanstack/react-table";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { mensagemErro } from "../api/client";
 import { criarEmpresa, listarEmpresas } from "../api/empresas";
 import { atualizarTitulo, criarTitulo, excluirTitulo, listarTitulos, Titulo, TituloEdicao } from "../api/titulos";
@@ -14,6 +14,8 @@ import { FormTitulo } from "../components/FormTitulo";
 import { Modal } from "../components/Modal";
 import { btnCls, inputCls } from "../components/ui";
 import { useFiltros } from "../hooks/useFiltros";
+import { useEstadoPersistido } from "../hooks/useEstadoPersistido";
+import { limparRascunho, useRascunho } from "../hooks/useRascunho";
 import { formatBRL, formatData } from "../lib/format";
 import { diasDeAtraso, hojeSaoPauloISO, ROTULO_STATUS, resumoTitulos, statusDoTitulo, validarTitulo } from "../lib/titulos";
 
@@ -44,7 +46,12 @@ function Selo({ titulo }: { titulo: Titulo }) {
 function FormPagamento({ titulo, enviando, erro, onConfirmar, onCancelar }: {
   titulo: Titulo; enviando: boolean; erro?: string; onConfirmar: (data: string) => void; onCancelar: () => void;
 }) {
-  const [data, setData] = useState(hojeSaoPauloISO());
+  const { dados, atualizar } = useRascunho(
+    `contas-pagamento-${titulo.id}`,
+    { data: hojeSaoPauloISO() },
+    true
+  );
+  const data = dados.data;
   const problemas = validarTitulo({ ...paraEdicao(titulo), pago_em: data || null });
   return (
     <div className="space-y-3 text-sm">
@@ -53,7 +60,12 @@ function FormPagamento({ titulo, enviando, erro, onConfirmar, onCancelar }: {
       </p>
       <label className="block">
         <span className="mb-1 block text-xs text-slate-500">Data do pagamento</span>
-        <input className={inputCls} type="date" value={data} onChange={(e) => setData(e.target.value)} />
+        <input
+          className={inputCls}
+          type="date"
+          value={data}
+          onChange={(e) => atualizar((anterior) => ({ ...anterior, data: e.target.value }))}
+        />
       </label>
       {problemas.length > 0 && <p className="text-red-600">{problemas[0]}</p>}
       {erro && <p className="text-red-600">{erro}</p>}
@@ -80,31 +92,36 @@ export default function Contas() {
   const empresasQ = useQuery({ queryKey: ["empresas"], queryFn: listarEmpresas });
   const empresas = empresasQ.data ?? [];
 
-  const [criando, setCriando] = useState(false);
-  const [editando, setEditando] = useState<Titulo | null>(null);
-  const [pagando, setPagando] = useState<Titulo | null>(null);
-  const [excluindo, setExcluindo] = useState<Titulo | null>(null);
-  const [novaEmpresa, setNovaEmpresa] = useState(false);
+  const [criando, setCriando] = useEstadoPersistido("contas-criando", false);
+  const [editandoId, setEditandoId] = useEstadoPersistido<number | null>("contas-editando-id", null);
+  const [pagandoId, setPagandoId] = useEstadoPersistido<number | null>("contas-pagando-id", null);
+  const [excluindoId, setExcluindoId] = useEstadoPersistido<number | null>("contas-excluindo-id", null);
+  const [novaEmpresa, setNovaEmpresa] = useEstadoPersistido("contas-nova-empresa", false);
 
   const salvar = useMutation({
     mutationFn: ({ id, dados }: { id?: number; dados: TituloEdicao }) => (id ? atualizarTitulo(id, dados) : criarTitulo(dados)),
-    onSuccess: () => {
+    onSuccess: (_dados, variaveis) => {
+      if (variaveis.id) limparRascunho(`titulo-edicao-${variaveis.id}`);
+      else limparRascunho("titulo-novo");
+      if (pagandoId != null) limparRascunho(`contas-pagamento-${pagandoId}`);
       setCriando(false);
-      setEditando(null);
-      setPagando(null);
+      setEditandoId(null);
+      setPagandoId(null);
       qc.invalidateQueries({ queryKey: ["titulos"] });
     },
   });
   const excluir = useMutation({
     mutationFn: (id: number) => excluirTitulo(id),
     onSuccess: () => {
-      setExcluindo(null);
+      if (excluindoId != null) limparRascunho(`titulo-edicao-${excluindoId}`);
+      setExcluindoId(null);
       qc.invalidateQueries({ queryKey: ["titulos"] });
     },
   });
   const cadastrarEmpresa = useMutation({
     mutationFn: criarEmpresa,
     onSuccess: () => {
+      limparRascunho("contas-nova-empresa");
       setNovaEmpresa(false);
       qc.invalidateQueries({ queryKey: ["empresas"] });
     },
@@ -118,8 +135,32 @@ export default function Contas() {
   const busca = f.get("busca").toLowerCase();
 
   const todos = consulta.data ?? [];
+  const editando = todos.find((t) => t.id === editandoId) ?? null;
+  const pagando = todos.find((t) => t.id === pagandoId) ?? null;
+  const excluindo = todos.find((t) => t.id === excluindoId) ?? null;
+
   const resumo = useMemo(() => resumoTitulos(todos), [todos]);
   const nomesEmpresas = useMemo(() => Array.from(new Set(todos.map((t) => t.empresa_nome))).sort(), [todos]);
+
+  // IDs persistidos podem apontar para registros que já não existem mais.
+  useEffect(() => {
+    if (!consulta.data) return;
+    const ids = new Set(consulta.data.map((t) => t.id));
+    if (editandoId != null && !ids.has(editandoId)) setEditandoId(null);
+    if (pagandoId != null && !ids.has(pagandoId)) setPagandoId(null);
+    if (excluindoId != null && !ids.has(excluindoId)) setExcluindoId(null);
+  }, [consulta.data, editandoId, pagandoId, excluindoId, setEditandoId, setPagandoId, setExcluindoId]);
+
+  // Filtros restaurados podem apontar para opções que não existem mais.
+  useEffect(() => {
+    if (!consulta.data) return;
+    f.validar({
+      tipo: Object.keys(TIPOS),
+      status: Object.values(ROTULO_STATUS),
+      empresa: nomesEmpresas,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [consulta.data, nomesEmpresas, tipo, status, empresa]);
 
   // Em aberto primeiro (vencimento mais próximo no topo); pagos depois.
   const filtrados = useMemo(
@@ -166,14 +207,14 @@ export default function Contas() {
                   Desfazer pagamento
                 </button>
               ) : (
-                <button className="text-green-700 hover:text-green-900" onClick={() => { salvar.reset(); setPagando(t); }}>
+                <button className="text-green-700 hover:text-green-900" onClick={() => { salvar.reset(); setPagandoId(t.id); }}>
                   Marcar como pago
                 </button>
               )}
-              <button className="text-slate-600 hover:text-slate-900" onClick={() => { salvar.reset(); setEditando(t); }}>
+              <button className="text-slate-600 hover:text-slate-900" onClick={() => { salvar.reset(); setEditandoId(t.id); }}>
                 Editar
               </button>
-              <button className="text-red-600 hover:text-red-800" onClick={() => { excluir.reset(); setExcluindo(t); }}>
+              <button className="text-red-600 hover:text-red-800" onClick={() => { excluir.reset(); setExcluindoId(t.id); }}>
                 Excluir
               </button>
             </div>
@@ -237,33 +278,36 @@ export default function Contas() {
       />
 
       {(criando || editando) && (
-        <Modal titulo={editando ? "Editar título" : "Novo título"} onFechar={() => !salvar.isPending && (setCriando(false), setEditando(null))}>
+        <Modal titulo={editando ? "Editar título" : "Novo título"} onFechar={() => !salvar.isPending && (setCriando(false), setEditandoId(null))}>
           <FormTitulo
+            key={editando ? `titulo-edicao-${editando.id}` : "titulo-novo"}
             inicial={editando ? paraEdicao(editando) : emBranco()}
             empresas={empresas}
             ehAdmin={ehAdmin}
             enviando={salvar.isPending}
             erroServidor={salvar.isError ? textoErro(salvar.error) : undefined}
+            rascunhoId={editando ? `titulo-edicao-${editando.id}` : "titulo-novo"}
             onSalvar={(dados) => salvar.mutate({ id: editando?.id, dados })}
-            onCancelar={() => (setCriando(false), setEditando(null))}
+            onCancelar={() => (setCriando(false), setEditandoId(null))}
           />
         </Modal>
       )}
 
       {pagando && (
-        <Modal titulo="Marcar como pago" onFechar={() => !salvar.isPending && setPagando(null)}>
+        <Modal titulo="Marcar como pago" onFechar={() => !salvar.isPending && setPagandoId(null)}>
           <FormPagamento
+            key={`pagamento-${pagando.id}`}
             titulo={pagando}
             enviando={salvar.isPending}
             erro={salvar.isError ? textoErro(salvar.error) : undefined}
             onConfirmar={(data) => salvar.mutate({ id: pagando.id, dados: { ...paraEdicao(pagando), pago_em: data } })}
-            onCancelar={() => setPagando(null)}
+            onCancelar={() => setPagandoId(null)}
           />
         </Modal>
       )}
 
       {excluindo && (
-        <Modal titulo="Excluir título?" onFechar={() => !excluir.isPending && setExcluindo(null)}>
+        <Modal titulo="Excluir título?" onFechar={() => !excluir.isPending && setExcluindoId(null)}>
           <div className="space-y-3 text-sm">
             <p>
               {excluindo.forma} {excluindo.numero} · {excluindo.empresa_nome} · vence em {formatData(excluindo.vencimento)} —{" "}
@@ -271,7 +315,7 @@ export default function Contas() {
             </p>
             {excluir.isError && <p className="text-red-600">{textoErro(excluir.error)}</p>}
             <div className="flex justify-end gap-3 pt-2">
-              <button className="rounded-md border px-4 py-2 hover:bg-slate-50" onClick={() => setExcluindo(null)} disabled={excluir.isPending}>
+              <button className="rounded-md border px-4 py-2 hover:bg-slate-50" onClick={() => setExcluindoId(null)} disabled={excluir.isPending}>
                 Cancelar
               </button>
               <button className={`${btnCls} bg-red-700 hover:bg-red-800`} onClick={() => excluir.mutate(excluindo.id)} disabled={excluir.isPending}>
@@ -285,6 +329,8 @@ export default function Contas() {
       {novaEmpresa && (
         <Modal titulo="Nova empresa" onFechar={() => !cadastrarEmpresa.isPending && setNovaEmpresa(false)}>
           <FormEmpresa
+            key="contas-nova-empresa"
+            rascunhoId="contas-nova-empresa"
             enviando={cadastrarEmpresa.isPending}
             erroServidor={cadastrarEmpresa.isError ? textoErro(cadastrarEmpresa.error) : undefined}
             onSalvar={(dados) => cadastrarEmpresa.mutate(dados)}

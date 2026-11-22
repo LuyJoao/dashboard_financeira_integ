@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ColumnDef } from "@tanstack/react-table";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { mensagemErro } from "../api/client";
 import { criarEmpresa, listarEmpresas } from "../api/empresas";
@@ -14,6 +14,8 @@ import { FormEmpresa } from "../components/FormEmpresa";
 import { Modal } from "../components/Modal";
 import { btnCls } from "../components/ui";
 import { useFiltros } from "../hooks/useFiltros";
+import { useEstadoPersistido } from "../hooks/useEstadoPersistido";
+import { limparRascunho } from "../hooks/useRascunho";
 import { LinhaEmpresa, linhasDeEmpresas, ROTULO_TIPO_EMPRESA } from "../lib/empresas";
 import { formatBRL } from "../lib/format";
 
@@ -82,11 +84,12 @@ export default function Empresas() {
 
   const empresasQ = useQuery({ queryKey: ["empresas"], queryFn: listarEmpresas });
   const titulosQ = useQuery({ queryKey: ["titulos", ""], queryFn: () => listarTitulos(""), retry: false });
-  const [novaEmpresa, setNovaEmpresa] = useState(false);
+  const [novaEmpresa, setNovaEmpresa] = useEstadoPersistido("empresas-nova-empresa", false);
 
   const cadastrar = useMutation({
     mutationFn: criarEmpresa,
     onSuccess: () => {
+      limparRascunho("empresa-nova");
       setNovaEmpresa(false);
       qc.invalidateQueries({ queryKey: ["empresas"] });
     },
@@ -113,6 +116,13 @@ export default function Empresas() {
 
   const incubadas = linhas.filter((e) => e.tipo === "incubada").length;
   const comAtraso = linhas.filter((e) => e.vencidosQtd > 0).length;
+
+  // Filtro restaurado pode apontar para um tipo que não existe mais.
+  useEffect(() => {
+    if (!empresasQ.data) return;
+    f.validar({ tipo: Object.keys(TIPOS) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empresasQ.data, tipo]);
 
   return (
     <div className="space-y-4">
@@ -165,6 +175,7 @@ export default function Empresas() {
       {novaEmpresa && (
         <Modal titulo="Nova empresa" onFechar={() => !cadastrar.isPending && setNovaEmpresa(false)}>
           <FormEmpresa
+            rascunhoId="empresa-nova"
             enviando={cadastrar.isPending}
             erroServidor={cadastrar.isError ? textoErro(cadastrar.error) : undefined}
             onSalvar={(dados) => cadastrar.mutate(dados)}

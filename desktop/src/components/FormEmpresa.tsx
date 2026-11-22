@@ -1,12 +1,20 @@
 import { FormEvent, useState } from "react";
 import type { EmpresaNova, TipoEmpresa } from "../api/empresas";
+import { useRascunho } from "../hooks/useRascunho";
 import { btnCls, inputCls } from "./ui";
 
 type Props = {
   enviando: boolean;
   erroServidor?: string;
+  rascunhoId?: string;
   onSalvar: (dados: EmpresaNova) => void;
   onCancelar: () => void;
+};
+
+type RascunhoEmpresa = {
+  nome: string;
+  tipo: TipoEmpresa;
+  cnpj: string;
 };
 
 const rotulo = "mb-1 block text-xs text-slate-500";
@@ -15,11 +23,21 @@ function formatarCnpj(d: string) {
   return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 }
 
-export function FormEmpresa({ enviando, erroServidor, onSalvar, onCancelar }: Props) {
-  const [nome, setNome] = useState("");
-  const [tipo, setTipo] = useState<TipoEmpresa>("fornecedor");
-  const [cnpj, setCnpj] = useState("");
+export function FormEmpresa({ enviando, erroServidor, rascunhoId, onSalvar, onCancelar }: Props) {
+  const inicialRascunho: RascunhoEmpresa = { nome: "", tipo: "fornecedor", cnpj: "" };
+  const { dados, atualizar, limpar } = useRascunho(
+    rascunhoId ?? "empresa-sem-persistencia",
+    inicialRascunho,
+    Boolean(rascunhoId)
+  );
+
   const [erro, setErro] = useState("");
+
+  const { nome, tipo, cnpj } = dados;
+
+  const setNome = (nome: string) => atualizar((anterior) => ({ ...anterior, nome }));
+  const setTipo = (tipo: TipoEmpresa) => atualizar((anterior) => ({ ...anterior, tipo }));
+  const setCnpj = (cnpj: string) => atualizar((anterior) => ({ ...anterior, cnpj }));
 
   function enviar(e: FormEvent) {
     e.preventDefault();
@@ -52,6 +70,11 @@ export function FormEmpresa({ enviando, erroServidor, onSalvar, onCancelar }: Pr
       {erro && <p className="text-sm text-red-600">{erro}</p>}
       {erroServidor && <p className="text-sm text-red-600">{erroServidor}</p>}
       <div className="flex justify-end gap-3 pt-2">
+        {rascunhoId && (
+          <button type="button" className="rounded-md border px-4 py-2 text-sm hover:bg-slate-50" onClick={limpar} disabled={enviando}>
+            Descartar rascunho
+          </button>
+        )}
         <button type="button" className="rounded-md border px-4 py-2 text-sm hover:bg-slate-50" onClick={onCancelar} disabled={enviando}>
           Cancelar
         </button>

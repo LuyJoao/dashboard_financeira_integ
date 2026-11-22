@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ColumnDef } from "@tanstack/react-table";
 import { useCallback, useState } from "react";
+import { useImportacaoStore, previaExpirada } from "../stores/importacaoStore";
 import {
   confirmarImportacao,
   enviarPrevia,
@@ -9,7 +10,6 @@ import {
   LinhaAtualizada,
   LinhaPrevia,
   listarImportacoes,
-  Previa,
 } from "../api/importacoes";
 import { mensagemErro } from "../api/client";
 import type { LancamentoEdicao, Tipo } from "../api/lancamentos";
@@ -113,49 +113,60 @@ const colHistorico: ColumnDef<Importacao>[] = [
 export default function Importar() {
   const qc = useQueryClient();
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const [previa, setPrevia] = useState<Previa | null>(null);
-  const [concluida, setConcluida] = useState<Importacao | null>(null);
-  const [correcoes, setCorrecoes] = useState<Record<number, LancamentoEdicao>>({});
-  const [corrigindo, setCorrigindo] = useState<ErroLinha | null>(null);
+
+  const previa = useImportacaoStore((s) => s.previa);
+  const previaCriadaEm = useImportacaoStore((s) => s.previaCriadaEm);
+  const concluida = useImportacaoStore((s) => s.concluida);
+  const correcoes = useImportacaoStore((s) => s.correcoes);
+  const corrigindoLinha = useImportacaoStore((s) => s.corrigindoLinha);
+
+  const setPrevia = useImportacaoStore((s) => s.setPrevia);
+  const setCorrigindoLinha = useImportacaoStore((s) => s.setCorrigindoLinha);
+  const atualizarCorrecao = useImportacaoStore((s) => s.atualizarCorrecao);
+  const finalizarImportacao = useImportacaoStore((s) => s.finalizarImportacao);
+  const limparRascunho = useImportacaoStore((s) => s.limparRascunho);
+
+  const corrigindo = previa?.erros.find((e) => e.linha === corrigindoLinha) ?? null;
 
   const gerarPrevia = useMutation({
     mutationFn: enviarPrevia,
     onSuccess: (p) => {
       setPrevia(p);
-      setCorrecoes({});
     },
   });
 
   const confirmar = useMutation({
     mutationFn: confirmarImportacao,
     onSuccess: (imp) => {
-      setConcluida(imp);
-      setPrevia(null);
+      finalizarImportacao(imp);
+
       qc.invalidateQueries({ queryKey: ["importacoes"] });
       qc.invalidateQueries({ queryKey: ["lancamentos"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      qc.invalidateQueries({ queryKey: ["saldos"] });
     },
   });
 
   const historico = useQuery({ queryKey: ["importacoes"], queryFn: listarImportacoes });
-  const abrirCorrecao = useCallback((e: ErroLinha) => setCorrigindo(e), []);
+  const abrirCorrecao = useCallback(
+    (e: ErroLinha) => setCorrigindoLinha(e.linha),
+    [setCorrigindoLinha]
+  );
 
   const corrigidas = Object.keys(correcoes).length;
   const errosRestantes = previa ? previa.linhas_erro - corrigidas : 0;
   const aImportar = previa ? previa.novas + previa.atualizadas + corrigidas : 0;
-  const bloqueado = confirmar.isPending || (errosRestantes > 0 && !PERMITE_IMPORTAR_COM_ERROS);
+  const expirada = previa ? previaExpirada(previaCriadaEm) : false;
+  const bloqueado = confirmar.isPending || expirada || (errosRestantes > 0 && !PERMITE_IMPORTAR_COM_ERROS);
 
   function escolher(f: File) {
     setArquivo(f);
-    setConcluida(null);
     gerarPrevia.mutate(f);
   }
 
   function recomecar() {
     setArquivo(null);
-    setPrevia(null);
-    setConcluida(null);
-    setCorrecoes({});
+    limparRascunho();
     gerarPrevia.reset();
     confirmar.reset();
   }
@@ -210,6 +221,12 @@ export default function Importar() {
                 Escolher outro arquivo
               </button>
             </div>
+
+            {expirada && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                A prévia desta planilha expirou por segurança. Escolha outro arquivo para gerar uma nova prévia.
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
               <Cartao titulo="Linhas lidas" valor={previa.total_linhas} />
@@ -290,11 +307,13 @@ export default function Importar() {
 
             <div className="flex gap-3">
               <button className={btnCls} disabled={bloqueado} onClick={aoConfirmar}>
-                {confirmar.isPending
-                  ? "Importando..."
-                  : errosRestantes > 0
-                    ? `Importar ${aImportar} linhas (${errosRestantes} com erro serão ignoradas)`
-                    : `Confirmar importação (${aImportar} linhas)`}
+                {expirada
+                  ? "Prévia expirada"
+                  : confirmar.isPending
+                    ? "Importando..."
+                    : errosRestantes > 0
+                      ? `Importar ${aImportar} linhas (${errosRestantes} com erro serão ignoradas)`
+                      : `Confirmar importação (${aImportar} linhas)`}
               </button>
               <button className="rounded-md border px-4 py-2 text-sm hover:bg-slate-50" onClick={recomecar} disabled={confirmar.isPending}>
                 Cancelar
@@ -318,7 +337,7 @@ export default function Importar() {
       </section>
 
       {corrigindo && previa && (
-        <Modal titulo={`Corrigir a linha ${corrigindo.linha}`} onFechar={() => setCorrigindo(null)}>
+        <Modal titulo={`Corrigir a linha ${corrigindo.linha}`} onFechar={() => setCorrigindoLinha(null)}>
           <p className="mb-3 rounded-md bg-amber-50 p-2 text-sm text-amber-900">{corrigindo.mensagem}</p>
           <FormLancamento
             inicial={correcoes[corrigindo.linha] ?? brutoParaEdicao(corrigindo)}
@@ -327,10 +346,9 @@ export default function Importar() {
             enviando={false}
             nota="A correção vale só para esta importação. Corrija também a planilha se for reutilizá-la."
             onSalvar={(dados) => {
-              setCorrecoes((c) => ({ ...c, [corrigindo.linha]: dados }));
-              setCorrigindo(null);
+              atualizarCorrecao(corrigindo.linha, dados);
             }}
-            onCancelar={() => setCorrigindo(null)}
+            onCancelar={() => setCorrigindoLinha(null)}
           />
         </Modal>
       )}

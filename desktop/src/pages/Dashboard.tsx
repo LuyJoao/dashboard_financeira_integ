@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { buscarDashboard } from "../api/dashboard";
 import { Cartao } from "../components/Cartao";
 import { BotoesExportacao } from "../components/BotoesExportacao";
@@ -25,6 +25,13 @@ export default function Dashboard() {
 
   const d = consulta.data;
   const v = useMemo(() => (d ? calcular(d, { mes, conta, categoria }) : null), [d, mes, conta, categoria]);
+
+  // Filtros restaurados podem apontar para opções que não existem mais.
+  useEffect(() => {
+    if (!d) return;
+    f.validar({ mes: d.meses, conta: d.contas, categoria: d.categorias });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, mes, conta, categoria]);
 
   if (consulta.isLoading) return <Carregando texto="Carregando o dashboard..." />;
   if (consulta.error || !d || !v) return <ErroMsg erro={consulta.error} onRetry={() => consulta.refetch()} />;

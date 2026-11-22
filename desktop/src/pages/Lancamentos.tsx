@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ColumnDef } from "@tanstack/react-table";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { atualizarLancamento, criarLancamento, excluirLancamento, Lancamento, LancamentoEdicao, listarLancamentos } from "../api/lancamentos";
 import { mensagemErro } from "../api/client";
 import { DataTable } from "../components/DataTable";
@@ -13,6 +13,8 @@ import { useFiltros } from "../hooks/useFiltros";
 import { formatBRL, formatData } from "../lib/format";
 import { CONTAS_FIXAS, hojeISO, validar } from "../lib/lancamentos";
 import { listarCategorias } from "../api/categorias";
+import { limparRascunho } from "../hooks/useRascunho";
+import { useEstadoPersistido } from "../hooks/useEstadoPersistido";
 
 const semId = ({ id: _id, ...resto }: Lancamento): LancamentoEdicao => resto;
 const inconsistente = (l: Lancamento) => validar(semId(l)).length > 0;
@@ -28,26 +30,29 @@ export default function Lancamentos() {
     retry: false, // para o estado de erro aparecer na hora durante os testes
   });
 
-  const [editando, setEditando] = useState<Lancamento | null>(null);
-  const [excluindo, setExcluindo] = useState<Lancamento | null>(null);
-  const [criando, setCriando] = useState(false);
+  const [editandoId, setEditandoId] = useEstadoPersistido<number | null>("lancamentos-editando-id", null);
+  const [excluindoId, setExcluindoId] = useEstadoPersistido<number | null>("lancamentos-excluindo-id", null);
+  const [criando, setCriando] = useEstadoPersistido("lancamentos-criando", false);
 
   // Depois de editar ou excluir, atualiza a lista e o dashboard
   const atualizarTelas = () => {
     qc.invalidateQueries({ queryKey: ["lancamentos"] });
     qc.invalidateQueries({ queryKey: ["dashboard"] });
+    qc.invalidateQueries({ queryKey: ["saldos"] });
   };
   const salvar = useMutation({
     mutationFn: ({ id, dados }: { id: number; dados: LancamentoEdicao }) => atualizarLancamento(id, dados),
-    onSuccess: () => {
-      setEditando(null);
+    onSuccess: (_dados, variaveis) => {
+      limparRascunho(`lancamento-edicao-${variaveis.id}`);
+      setEditandoId(null);
       atualizarTelas();
     },
   });
   const excluir = useMutation({
     mutationFn: (id: number) => excluirLancamento(id),
     onSuccess: () => {
-      setExcluindo(null);
+      if (excluindoId != null) limparRascunho(`lancamento-edicao-${excluindoId}`);
+      setExcluindoId(null);
       atualizarTelas();
     },
   });
@@ -55,6 +60,7 @@ export default function Lancamentos() {
   const criar = useMutation({
     mutationFn: (dados: LancamentoEdicao) => criarLancamento(dados),
     onSuccess: () => {
+      limparRascunho("lancamento-novo");
       setCriando(false);
       atualizarTelas();
     },
@@ -69,8 +75,30 @@ export default function Lancamentos() {
   const soInconsistentes = f.get("inconsistentes") === "1";
 
   const todos = consulta.data ?? [];
+  const editando = todos.find((l) => l.id === editandoId) ?? null;
+  const excluindo = todos.find((l) => l.id === excluindoId) ?? null;
   const categoriasQ = useQuery({ queryKey: ["categorias"], queryFn: listarCategorias });
+
   const categorias = useMemo(() => (categoriasQ.data ?? []).map((c) => c.nome), [categoriasQ.data]);
+
+  // IDs persistidos podem apontar para registros que já não existem mais.
+  useEffect(() => {
+    if (!consulta.data) return;
+    const ids = new Set(consulta.data.map((l) => l.id));
+    if (editandoId != null && !ids.has(editandoId)) setEditandoId(null);
+    if (excluindoId != null && !ids.has(excluindoId)) setExcluindoId(null);
+  }, [consulta.data, editandoId, excluindoId, setEditandoId, setExcluindoId]);
+
+  // Filtros restaurados podem apontar para opções que não existem mais.
+  useEffect(() => {
+    if (!categoriasQ.data) return;
+    f.validar({
+      banco: CONTAS_FIXAS,
+      categoria: categorias,
+      tipo: ["Receita", "Despesa", "Investimento"],
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoriasQ.data, categorias, banco, categoria, tipo]);
   const qtdInconsistentes = useMemo(() => todos.filter(inconsistente).length, [todos]);
   const contasForm = CONTAS_FIXAS;
   const novoVazio = (): LancamentoEdicao => ({
@@ -142,7 +170,7 @@ export default function Lancamentos() {
               className="text-slate-600 hover:text-slate-900"
               onClick={() => {
                 salvar.reset();
-                setEditando(i.row.original);
+                setEditandoId(i.row.original.id);
               }}
             >
               Editar
@@ -151,7 +179,7 @@ export default function Lancamentos() {
               className="text-red-600 hover:text-red-800"
               onClick={() => {
                 excluir.reset();
-                setExcluindo(i.row.original);
+                setExcluindoId(i.row.original.id);
               }}
             >
               Excluir
@@ -212,6 +240,8 @@ export default function Lancamentos() {
       {criando && (
         <Modal titulo="Novo lançamento" onFechar={() => !criar.isPending && setCriando(false)}>
           <FormLancamento
+            key="lancamento-novo"
+            rascunhoId="lancamento-novo"  
             inicial={novoVazio()}
             contas={contasForm}
             categorias={categorias}
@@ -225,21 +255,23 @@ export default function Lancamentos() {
       )}
 
       {editando && (
-        <Modal titulo="Editar lançamento" onFechar={() => !salvar.isPending && setEditando(null)}>
+        <Modal titulo="Editar lançamento" onFechar={() => !salvar.isPending && setEditandoId(null)}>
           <FormLancamento
+            key={`lancamento-edicao-${editando.id}`}
+            rascunhoId={`lancamento-edicao-${editando.id}`}
             inicial={editando}
             contas={contasForm}
             categorias={categorias}
             enviando={salvar.isPending}
             erroServidor={salvar.isError ? mensagemErro(salvar.error) : undefined}
             onSalvar={(dados) => salvar.mutate({ id: editando.id, dados })}
-            onCancelar={() => setEditando(null)}
+            onCancelar={() => setEditandoId(null)}
           />
         </Modal>
       )}
 
       {excluindo && (
-        <Modal titulo="Excluir lançamento?" onFechar={() => !excluir.isPending && setExcluindo(null)}>
+        <Modal titulo="Excluir lançamento?" onFechar={() => !excluir.isPending && setExcluindoId(null)}>
           <div className="space-y-3 text-sm">
             <p>
               {formatData(excluindo.data)} · {excluindo.banco} · {excluindo.categoria}
@@ -251,7 +283,7 @@ export default function Lancamentos() {
             </p>
             {excluir.isError && <p className="text-red-600">{mensagemErro(excluir.error)}</p>}
             <div className="flex justify-end gap-3 pt-2">
-              <button className="rounded-md border px-4 py-2 hover:bg-slate-50" onClick={() => setExcluindo(null)} disabled={excluir.isPending}>
+              <button className="rounded-md border px-4 py-2 hover:bg-slate-50" onClick={() => setExcluindoId(null)} disabled={excluir.isPending}>
                 Cancelar
               </button>
               <button className={`${btnCls} bg-red-700 hover:bg-red-800`} onClick={() => excluir.mutate(excluindo.id)} disabled={excluir.isPending}>

@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import type { Empresa } from "../api/empresas";
 import type { FormaTitulo, TipoTitulo, TituloEdicao } from "../api/titulos";
+import { useRascunho } from "../hooks/useRascunho";
 import { parseValorBRL, valorParaCampo } from "../lib/lancamentos";
 import { validarTitulo } from "../lib/titulos";
 import { btnCls, inputCls } from "./ui";
@@ -11,22 +12,54 @@ type Props = {
   ehAdmin: boolean;
   enviando: boolean;
   erroServidor?: string;
+  rascunhoId?: string;
   onSalvar: (dados: TituloEdicao) => void;
   onCancelar: () => void;
 };
 
+type RascunhoTitulo = {
+  tipo: TipoTitulo;
+  forma: FormaTitulo;
+  empresaId: number;
+  numero: string;
+  valorTxt: string;
+  vencimento: string;
+  descricao: string;
+  pagoEm: string;
+};
+
 const rotulo = "mb-1 block text-xs text-slate-500";
 
-export function FormTitulo({ inicial, empresas, ehAdmin, enviando, erroServidor, onSalvar, onCancelar }: Props) {
-  const [tipo, setTipo] = useState<TipoTitulo>(inicial.tipo);
-  const [forma, setForma] = useState<FormaTitulo>(inicial.forma);
-  const [empresaId, setEmpresaId] = useState(inicial.empresa_id);
-  const [numero, setNumero] = useState(inicial.numero);
-  const [valorTxt, setValorTxt] = useState(inicial.valor === 0 ? "" : valorParaCampo(inicial.valor));
-  const [vencimento, setVencimento] = useState(inicial.vencimento);
-  const [descricao, setDescricao] = useState(inicial.descricao);
-  const [pagoEm, setPagoEm] = useState(inicial.pago_em ?? "");
+export function FormTitulo({ inicial, empresas, ehAdmin, enviando, erroServidor, rascunhoId, onSalvar, onCancelar }: Props) {
+  const inicialRascunho: RascunhoTitulo = {
+    tipo: inicial.tipo,
+    forma: inicial.forma,
+    empresaId: inicial.empresa_id,
+    numero: inicial.numero,
+    valorTxt: inicial.valor === 0 ? "" : valorParaCampo(inicial.valor),
+    vencimento: inicial.vencimento,
+    descricao: inicial.descricao,
+    pagoEm: inicial.pago_em ?? "",
+  };
+
+  const { dados, atualizar, limpar } = useRascunho(
+    rascunhoId ?? "titulo-sem-persistencia",
+    inicialRascunho,
+    Boolean(rascunhoId)
+  );
+
   const [erros, setErros] = useState<string[]>([]);
+
+  const { tipo, forma, empresaId, numero, valorTxt, vencimento, descricao, pagoEm } = dados;
+
+  const setTipo = (tipo: TipoTitulo) => atualizar((anterior) => ({ ...anterior, tipo }));
+  const setForma = (forma: FormaTitulo) => atualizar((anterior) => ({ ...anterior, forma }));
+  const setEmpresaId = (empresaId: number) => atualizar((anterior) => ({ ...anterior, empresaId }));
+  const setNumero = (numero: string) => atualizar((anterior) => ({ ...anterior, numero }));
+  const setValorTxt = (valorTxt: string) => atualizar((anterior) => ({ ...anterior, valorTxt }));
+  const setVencimento = (vencimento: string) => atualizar((anterior) => ({ ...anterior, vencimento }));
+  const setDescricao = (descricao: string) => atualizar((anterior) => ({ ...anterior, descricao }));
+  const setPagoEm = (pagoEm: string) => atualizar((anterior) => ({ ...anterior, pagoEm }));
 
   function enviar(e: FormEvent) {
     e.preventDefault();
@@ -35,7 +68,7 @@ export function FormTitulo({ inicial, empresas, ehAdmin, enviando, erroServidor,
       setErros(["Valor inválido. Digite só números e vírgula, por exemplo 1234,56."]);
       return;
     }
-    const dados: TituloEdicao = {
+    const dadosTitulo: TituloEdicao = {
       tipo,
       forma,
       empresa_id: empresaId,
@@ -45,9 +78,9 @@ export function FormTitulo({ inicial, empresas, ehAdmin, enviando, erroServidor,
       vencimento,
       pago_em: pagoEm || null,
     };
-    const problemas = validarTitulo(dados);
+    const problemas = validarTitulo(dadosTitulo);
     setErros(problemas);
-    if (problemas.length === 0) onSalvar(dados);
+    if (problemas.length === 0) onSalvar(dadosTitulo);
   }
 
   const ordenadas = [...empresas].sort((a, b) => a.nome.localeCompare(b.nome));
@@ -117,6 +150,11 @@ export function FormTitulo({ inicial, empresas, ehAdmin, enviando, erroServidor,
       {erroServidor && <p className="text-sm text-red-600">{erroServidor}</p>}
 
       <div className="flex justify-end gap-3 pt-2">
+        {rascunhoId && (
+          <button type="button" className="rounded-md border px-4 py-2 text-sm hover:bg-slate-50" onClick={limpar} disabled={enviando}>
+            Descartar rascunho
+          </button>
+        )}
         <button type="button" className="rounded-md border px-4 py-2 text-sm hover:bg-slate-50" onClick={onCancelar} disabled={enviando}>
           Cancelar
         </button>
